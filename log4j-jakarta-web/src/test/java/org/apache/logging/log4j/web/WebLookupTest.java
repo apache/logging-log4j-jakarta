@@ -22,7 +22,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import jakarta.servlet.ServletContext;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.http.Cookie;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import org.apache.logging.log4j.core.Appender;
 import org.apache.logging.log4j.core.LoggerContext;
 import org.apache.logging.log4j.core.appender.FileAppender;
@@ -30,6 +36,7 @@ import org.apache.logging.log4j.core.config.Configuration;
 import org.apache.logging.log4j.core.impl.ContextAnchor;
 import org.apache.logging.log4j.core.lookup.StrSubstitutor;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockFilterConfig;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockServletContext;
 
@@ -166,6 +173,48 @@ public class WebLookupTest {
         assertEquals("bar", lookup.lookup(null, "session.attr.foo"));
         Log4jServletFilter.CURRENT_REQUEST.remove();
         assertNull(lookup.lookup(null, "session.attr.foo"));
+        initializer.stop();
+        ContextAnchor.THREAD_CONTEXT.remove();
+    }
+
+    @Test
+    public void testCookieLookups() {
+        final Log4jWebLifeCycle initializer = startInitializer();
+        final MockHttpServletRequest request = new MockHttpServletRequest();
+        Log4jServletFilter.CURRENT_REQUEST.set(request);
+        final WebLookup lookup = new WebLookup();
+        // `getCookies()` returns `null` if the request has no cookies
+        assertNull(lookup.lookup(null, "cookie.foo"));
+        request.setCookies(new Cookie("foo", "bar"));
+        assertEquals("bar", lookup.lookup(null, "cookie.foo"));
+        assertNull(lookup.lookup(null, "cookie.missing"));
+        Log4jServletFilter.CURRENT_REQUEST.remove();
+        assertNull(lookup.lookup(null, "cookie.foo"));
+        initializer.stop();
+        ContextAnchor.THREAD_CONTEXT.remove();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testNestedRequestExecutor() throws Exception {
+        final Log4jWebLifeCycle initializer = startInitializer();
+        final ServletContext servletContext = WebLoggerContextUtils.getServletContext();
+        final Log4jServletFilter filter = new Log4jServletFilter();
+        filter.init(new MockFilterConfig(servletContext));
+        final BiConsumer<ServletRequest, Runnable> requestExecutor =
+                (BiConsumer<ServletRequest, Runnable>) servletContext.getAttribute("log4j.requestExecutor");
+        final MockHttpServletRequest outer = new MockHttpServletRequest("GET", "/outer");
+        final MockHttpServletRequest inner = new MockHttpServletRequest("GET", "/inner");
+        final WebLookup lookup = new WebLookup();
+        final List<String> uris = new ArrayList<>();
+        requestExecutor.accept(outer, () -> {
+            uris.add(lookup.lookup(null, "request.uri"));
+            requestExecutor.accept(inner, () -> uris.add(lookup.lookup(null, "request.uri")));
+            // The outer request must be restored after the nested call
+            uris.add(lookup.lookup(null, "request.uri"));
+        });
+        assertEquals(Arrays.asList("/outer", "/inner", "/outer"), uris);
+        assertNull(Log4jServletFilter.CURRENT_REQUEST.get());
         initializer.stop();
         ContextAnchor.THREAD_CONTEXT.remove();
     }
