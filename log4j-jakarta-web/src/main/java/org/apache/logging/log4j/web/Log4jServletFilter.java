@@ -59,13 +59,14 @@ public class Log4jServletFilter implements Filter {
 
         filterConfig.getServletContext().setAttribute("log4j.requestExecutor", (BiConsumer<ServletRequest, Runnable>)
                 (request, command) -> {
+                    final ServletRequest previousRequest = CURRENT_REQUEST.get();
                     try {
                         Log4jServletFilter.this.initializer.setLoggerContext();
                         CURRENT_REQUEST.set(request);
                         command.run();
                     } finally {
                         Log4jServletFilter.this.initializer.clearLoggerContext();
-                        CURRENT_REQUEST.remove();
+                        restoreCurrentRequest(previousRequest);
                     }
                 });
     }
@@ -78,13 +79,14 @@ public class Log4jServletFilter implements Filter {
         } else {
             request.setAttribute(ALREADY_FILTERED_ATTRIBUTE, Boolean.TRUE);
 
+            final ServletRequest previousRequest = CURRENT_REQUEST.get();
             try {
                 this.initializer.setLoggerContext();
                 CURRENT_REQUEST.set(request);
                 chain.doFilter(request, response);
             } finally {
                 this.initializer.clearLoggerContext();
-                CURRENT_REQUEST.remove();
+                restoreCurrentRequest(previousRequest);
                 // Execute once per thread
                 request.removeAttribute(ALREADY_FILTERED_ATTRIBUTE);
             }
@@ -99,5 +101,16 @@ public class Log4jServletFilter implements Filter {
         LOGGER.debug("Log4jServletFilter destroyed.");
 
         this.initializer.setLoggerContext(); // the application is just now starting to shut down
+    }
+
+    /**
+     * Restores the request bound before a nested call, removing the thread-local value if there was none.
+     */
+    private static void restoreCurrentRequest(final ServletRequest previousRequest) {
+        if (previousRequest == null) {
+            CURRENT_REQUEST.remove();
+        } else {
+            CURRENT_REQUEST.set(previousRequest);
+        }
     }
 }

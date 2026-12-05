@@ -77,8 +77,12 @@ public class WebLookup extends AbstractLookup {
         if (key.startsWith(REQUEST_COOKIE_PREFIX)) {
             final String name = key.substring(REQUEST_COOKIE_PREFIX.length());
             final ServletRequest req = getRequest();
-            return HttpServletRequest.class.isInstance(req)
-                    ? Stream.of(HttpServletRequest.class.cast(req).getCookies())
+            // `getCookies()` returns `null` if the request has no cookies
+            final Cookie[] cookies = HttpServletRequest.class.isInstance(req)
+                    ? HttpServletRequest.class.cast(req).getCookies()
+                    : null;
+            return cookies != null
+                    ? Stream.of(cookies)
                             .filter(c -> name.equals(c.getName()))
                             .findFirst()
                             .map(Cookie::getValue)
